@@ -37,6 +37,7 @@ const CATALOG_PATH = resolve(__dirname, './content/catalog.json');
 const DATA_DIR = resolve(__dirname, './', process.env.LEPTON_DATA_DIR || './data');
 const LEDGER_PATH = resolve(DATA_DIR, 'ledger.json');
 const PAYMENTS_LOG_PATH = resolve(DATA_DIR, 'payments.log');
+const RESULTS_DIR = resolve(DATA_DIR, 'results');
 
 // ---------------------------------------------------------------------------
 // In-memory state
@@ -143,6 +144,34 @@ function loadLedger(): PaymentEvent[] {
 function saveLedger(events: PaymentEvent[]): void {
   if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
   writeFileSync(LEDGER_PATH, JSON.stringify(events, null, 2), 'utf-8');
+}
+
+function saveResult(result: TaskResult, node_id: string, route: string, url: string): void {
+  const dir = resolve(RESULTS_DIR, result.task_id);
+  try {
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'raw.json'), result.raw_data, 'utf-8');
+    writeFileSync(
+      join(dir, 'meta.json'),
+      JSON.stringify(
+        {
+          task_id: result.task_id,
+          route,
+          node_id,
+          url,
+          status_code: result.status_code,
+          fetch_time_ms: result.fetch_time_ms,
+          submitted_at: result.submitted_at,
+          raw_size_bytes: Buffer.byteLength(result.raw_data, 'utf-8'),
+        },
+        null,
+        2,
+      ),
+      'utf-8',
+    );
+  } catch (err) {
+    console.error(`[relay] Failed to save result for ${result.task_id}:`, err);
+  }
 }
 
 function appendPaymentLog(event: PaymentEvent): void {
@@ -502,6 +531,7 @@ export function createApp() {
       submitted_at: Date.now(),
     };
     results.set(task_id, result);
+    saveResult(result, progressEntry.node_id, task?.route ?? '', task?.url ?? '');
     completedTaskCount++;
 
     // Update node stats
@@ -536,6 +566,10 @@ export function createApp() {
           fetched_at: Date.now(),
           ttl_ms: 5 * 60 * 1000,
         });
+
+        const rssDir = resolve(RESULTS_DIR, task_id);
+        if (!existsSync(rssDir)) mkdirSync(rssDir, { recursive: true });
+        writeFileSync(join(rssDir, 'rss.xml'), rssXml.trim(), 'utf-8');
 
         try { unlinkSync(tmpPath); } catch { /* temp file cleanup */ }
       } catch (err) {
