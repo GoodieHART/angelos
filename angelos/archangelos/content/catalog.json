@@ -6,8 +6,8 @@
     "size": 2698,
     "price": "0.001",
     "path": "content/what-is-nanopayment.md",
-    "views": 0,
-    "revenue": "0"
+    "views": 1,
+    "revenue": "0.001"
   },
   {
     "id": "nodejs-on-termux",
@@ -46,7 +46,7 @@
     "size": 3959,
     "price": "0.001",
     "path": "content/building-a-relay.md",
-    "views": 0,
-    "revenue": "0"
+    "views": 1,
+    "revenue": "0.001"
   }
 ]

@@ -1,0 +1,30 @@
+{
+  "name": "angelos",
+  "version": "0.1.0",
+  "description": "Angelos — Termux relay serving content behind x402 nanopayments",
+  "type": "module",
+  "bin": {
+    "angelos": "dist/index.js"
+  },
+  "scripts": {
+    "dev": "tsx archangelos/index.ts start",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js start"
+  },
+  "dependencies": {
+    "@circle-fin/x402-batching": "^3.2.0",
+    "@x402/evm": "^2.16.0",
+    "commander": "^12.1.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.0",
+    "viem": "^2.21.0"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}
