@@ -105,6 +105,8 @@ setInterval(() => {
           status: 'pending',
         };
         taskQueue.push(reQueued);
+        const ageSec = Math.round((now - entry.assigned_at) / 1000);
+        console.log(`[relay] Task ${taskId} timed out (node: ${entry.node_id}, age: ${ageSec}s) — re-queued`);
       }
       inProgress.delete(taskId);
     }
@@ -434,6 +436,11 @@ export function createApp() {
         tasks_completed: 0,
         wages_earned: '0',
       });
+      console.log(`[relay] Node registered: ${node_id} (IP: ${ip ?? ''})`);
+    }
+
+    if (existing) {
+      console.log(`[relay] Node ${node_id} re-registered (IP: ${ip ?? existing.ip}, tasks_completed: ${existing.tasks_completed})`);
     }
 
     res.json({ status: 'ok' });
@@ -456,6 +463,8 @@ export function createApp() {
     const task = taskQueue[idx];
     task.status = 'in_progress';
     inProgress.set(task.task_id, { node_id, assigned_at: Date.now() });
+
+    console.log(`[relay] Task ${task.task_id} assigned to ${node_id} — ${task.route}`);
 
     res.json({
       task_id: task.task_id,
@@ -504,6 +513,8 @@ export function createApp() {
       node.wages_earned = (currentWages + wageAmount).toString();
       node.last_seen = Date.now();
     }
+
+    console.log(`[relay] Task ${task_id} completed by ${progressEntry.node_id} — ${status_code ?? 0} in ${fetch_time_ms ?? 0}ms`);
 
     inProgress.delete(task_id);
 
@@ -556,8 +567,12 @@ export function createApp() {
   app.get('/feed/hackernews', (_req: Request, res: Response) => {
     const cached = feedCache.get('hackernews');
     if (cached && Date.now() - cached.fetched_at < cached.ttl_ms) {
+      const age = Math.round((Date.now() - cached.fetched_at) / 1000);
+      const data = cached.data;
+      console.log(`[relay] Feed hackernews cache hit (age: ${age}s)`);
       res.set('Content-Type', 'application/rss+xml');
-      res.status(200).send(cached.data);
+      res.status(200).send(data);
+      console.log(`[relay] Feed hackernews served (${Buffer.byteLength(data)} bytes)`);
       return;
     }
 
@@ -571,12 +586,182 @@ export function createApp() {
       status: 'pending',
     };
     taskQueue.push(task);
+    console.log(`[relay] Feed hackernews cache miss — queued task ${taskId}`);
 
     res.status(202).json({
       status: 'pending',
       task_id: taskId,
       message: 'Feed fetch queued — check back shortly',
     });
+  });
+
+  // --- Dashboard ------------------------------------------------------------
+  app.get('/dashboard', (_req: Request, res: Response) => {
+    const now = Date.now();
+
+    function escapeHtml(text: string): string {
+      return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    // Build node table rows
+    let nodeRows = '';
+    if (nodes.size === 0) {
+      nodeRows = '<tr><td colspan="6" class="empty">No nodes registered</td></tr>';
+    } else {
+      for (const node of nodes.values()) {
+        const age = Math.round((now - node.last_seen) / 1000);
+        const isOnline = age <= 60;
+        const statusClass = isOnline ? 'status-online' : 'status-offline';
+        const statusLabel = isOnline ? 'online' : 'offline';
+        const lastSeen = age < 120 ? `${age}s ago` : `${Math.floor(age / 60)}m ${age % 60}s ago`;
+        nodeRows += `<tr>
+          <td class="mono">${escapeHtml(node.node_id)}</td>
+          <td>${escapeHtml(node.ip)}</td>
+          <td><span class="status-dot ${statusClass}"></span> ${statusLabel}</td>
+          <td>${lastSeen}</td>
+          <td>${node.tasks_completed}</td>
+          <td class="mono">${escapeHtml(node.wages_earned)}</td>
+        </tr>`;
+      }
+    }
+
+    // Task counts
+    const pendingCount = taskQueue.filter((t) => t.status === 'pending').length;
+    const inProgCount = inProgress.size;
+    const completedCount = completedTaskCount;
+
+    // Total wages
+    let totalWages = 0;
+    for (const node of nodes.values()) {
+      totalWages += parseFloat(node.wages_earned);
+    }
+
+    // Feed cache table rows
+    let feedRows = '';
+    if (feedCache.size === 0) {
+      feedRows = '<tr><td colspan="4" class="empty">No feeds cached</td></tr>';
+    } else {
+      for (const [name, cache] of feedCache) {
+        const expired = now - cache.fetched_at >= cache.ttl_ms;
+        const age = Math.round((now - cache.fetched_at) / 1000);
+        const ttl = Math.round(cache.ttl_ms / 1000);
+        const statusLabel = expired ? 'stale' : 'fresh';
+        const statusClass = expired ? 'status-offline' : 'status-online';
+        const ageDisplay = age < 60 ? `${age}s` : `${Math.floor(age / 60)}m ${age % 60}s`;
+        feedRows += `<tr>
+          <td>${escapeHtml(name)}</td>
+          <td><span class="status-dot ${statusClass}"></span> ${statusLabel}</td>
+          <td>${ageDisplay}</td>
+          <td>${ttl}s</td>
+        </tr>`;
+      }
+    }
+
+    const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Angelos — Dashboard</title>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{
+      background:#0d1117;color:#c9d1d9;
+      font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;
+      padding:16px;line-height:1.5
+    }
+    .container{max-width:800px;margin:0 auto}
+    h1{font-size:1.5rem;font-weight:600;margin-bottom:4px}
+    h2{font-size:1.15rem;font-weight:600;margin-bottom:12px;color:#58a6ff}
+    .timestamp{font-size:.8rem;color:#8b949e;margin-bottom:24px}
+    .panel{
+      background:#161b22;border:1px solid #30363d;border-radius:8px;
+      padding:16px;margin-bottom:16px;overflow-x:auto
+    }
+    table{width:100%;border-collapse:collapse;font-size:.85rem}
+    th,td{padding:8px 10px;text-align:left;border-bottom:1px solid #21262d}
+    th{color:#8b949e;font-weight:500;text-transform:uppercase;font-size:.75rem;letter-spacing:.05em}
+    tr:last-child td{border-bottom:none}
+    .mono{font-family:'SF Mono','Cascadia Code','Fira Code',monospace;font-size:.8rem}
+    .status-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle}
+    .status-online{background:#3fb950}
+    .status-offline{background:#d29922}
+    .empty{color:#8b949e;text-align:center;padding:24px;font-style:italic}
+    .task-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px}
+    .task-card{background:#0d1117;border:1px solid #21262d;border-radius:6px;padding:12px;text-align:center}
+    .task-card .count{font-size:1.5rem;font-weight:700}
+    .task-card .label{font-size:.75rem;color:#8b949e;margin-top:4px}
+    .task-card.pending .count{color:#d29922}
+    .task-card.in-progress .count{color:#58a6ff}
+    .task-card.completed .count{color:#3fb950}
+    .total-wages{margin-top:12px;font-size:.9rem;color:#8b949e}
+    .total-wages strong{color:#c9d1d9}
+    @media(max-width:600px){
+      body{padding:8px}
+      .panel{padding:12px}
+      th,td{padding:6px 6px;font-size:.78rem}
+      .task-grid{grid-template-columns:repeat(3,1fr);gap:8px}
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Angelos — Dashboard</h1>
+      <p class="timestamp">Last updated: ${new Date(now).toLocaleTimeString()}</p>
+    </header>
+
+    <section class="panel">
+      <h2>Network (${nodes.size} node${nodes.size !== 1 ? 's' : ''})</h2>
+      <table>
+        <thead>
+          <tr><th>Node ID</th><th>IP</th><th>Status</th><th>Last Seen</th><th>Tasks</th><th>Wages</th></tr>
+        </thead>
+        <tbody>
+          ${nodeRows}
+        </tbody>
+      </table>
+    </section>
+
+    <section class="panel">
+      <h2>Tasks</h2>
+      <div class="task-grid">
+        <div class="task-card pending">
+          <div class="count">${pendingCount}</div>
+          <div class="label">Pending</div>
+        </div>
+        <div class="task-card in-progress">
+          <div class="count">${inProgCount}</div>
+          <div class="label">In Progress</div>
+        </div>
+        <div class="task-card completed">
+          <div class="count">${completedCount}</div>
+          <div class="label">Completed</div>
+        </div>
+      </div>
+      <div class="total-wages">Total wages paid: <strong>$${totalWages.toFixed(4)}</strong></div>
+    </section>
+
+    <section class="panel">
+      <h2>Feed Cache</h2>
+      <table>
+        <thead>
+          <tr><th>Source</th><th>Status</th><th>Age</th><th>TTL</th></tr>
+        </thead>
+        <tbody>
+          ${feedRows}
+        </tbody>
+      </table>
+    </section>
+  </div>
+  <script>
+    setInterval(function(){location.reload()},10000);
+  </script>
+</body>
+</html>`;
+
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    res.status(200).send(html);
   });
 
   // --- 404 catch-all -------------------------------------------------------
